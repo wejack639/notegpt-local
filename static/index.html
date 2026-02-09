@@ -1,0 +1,504 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NoteGPT Local - 本地视频总结工具</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+        .glass { background: rgba(255,255,255,0.05); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1); }
+        .gradient-bg { background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #0f172a 100%); }
+        .card-hover { transition: all 0.3s ease; }
+        .card-hover:hover { transform: translateY(-2px); box-shadow: 0 8px 30px rgba(0,0,0,0.3); }
+        .pulse-dot { animation: pulse 2s infinite; }
+        @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+        .progress-bar { transition: width 0.5s ease; }
+        .markdown-body { color: #e2e8f0; line-height: 1.8; }
+        .markdown-body h1 { font-size: 1.5rem; font-weight: 700; margin: 1.5rem 0 1rem; color: #f1f5f9; border-bottom: 1px solid #334155; padding-bottom: 0.5rem; }
+        .markdown-body h2 { font-size: 1.25rem; font-weight: 600; margin: 1.25rem 0 0.75rem; color: #e2e8f0; }
+        .markdown-body h3 { font-size: 1.1rem; font-weight: 600; margin: 1rem 0 0.5rem; color: #cbd5e1; }
+        .markdown-body p { margin: 0.5rem 0; }
+        .markdown-body ul, .markdown-body ol { margin: 0.5rem 0; padding-left: 1.5rem; }
+        .markdown-body li { margin: 0.25rem 0; }
+        .markdown-body code { background: #1e293b; padding: 0.15rem 0.4rem; border-radius: 0.25rem; font-size: 0.875rem; color: #a5b4fc; }
+        .markdown-body pre { background: #0f172a; border-radius: 0.5rem; padding: 1rem; margin: 0.75rem 0; overflow-x: auto; border: 1px solid #1e293b; }
+        .markdown-body pre code { background: none; padding: 0; color: #e2e8f0; }
+        .markdown-body blockquote { border-left: 3px solid #6366f1; padding-left: 1rem; margin: 0.75rem 0; color: #94a3b8; }
+        .markdown-body hr { border-color: #334155; margin: 1.5rem 0; }
+        .markdown-body strong { color: #f1f5f9; }
+        .markdown-body table { border-collapse: collapse; width: 100%; margin: 0.75rem 0; }
+        .markdown-body th, .markdown-body td { border: 1px solid #334155; padding: 0.5rem 0.75rem; text-align: left; }
+        .markdown-body th { background: #1e293b; font-weight: 600; }
+        .fade-in { animation: fadeIn 0.3s ease-in; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .status-badge { font-size: 0.7rem; padding: 0.15rem 0.5rem; border-radius: 9999px; }
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: #1e293b; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+    </style>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: { extend: { colors: { primary: { 50:'#eef2ff',100:'#e0e7ff',200:'#c7d2fe',300:'#a5b4fc',400:'#818cf8',500:'#6366f1',600:'#4f46e5',700:'#4338ca',800:'#3730a3',900:'#312e81' }}}}
+        }
+    </script>
+</head>
+<body class="gradient-bg min-h-screen text-gray-200">
+    <div id="app" class="max-w-7xl mx-auto px-4 py-8">
+        <!-- Header -->
+        <header class="text-center mb-10">
+            <div class="inline-flex items-center gap-3 mb-3">
+                <div class="w-10 h-10 rounded-xl bg-primary-600 flex items-center justify-center">
+                    <svg class="w-6 h-6 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/>
+                    </svg>
+                </div>
+                <h1 class="text-3xl font-bold bg-gradient-to-r from-primary-400 to-purple-400 bg-clip-text text-transparent">
+                    NoteGPT Local
+                </h1>
+            </div>
+            <p class="text-gray-400 text-sm">本地视频智能总结工具 · Whisper 语音识别 + 百炼云端 LLM</p>
+            <div id="status-bar" class="mt-4 flex items-center justify-center gap-4 text-xs text-gray-500">
+                <span id="api-status">⏳ 检查服务状态...</span>
+            </div>
+        </header>
+
+        <!-- Main Content -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- Left Panel: Controls -->
+            <div class="lg:col-span-1 space-y-4">
+                <!-- Directory Input -->
+                <div class="glass rounded-xl p-5">
+                    <h2 class="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">视频目录</h2>
+                    <input id="dir-input" type="text" placeholder="输入视频目录路径，例如 D:\Videos"
+                        class="w-full bg-slate-800/50 border border-slate-700 rounded-lg px-4 py-2.5 text-sm text-gray-200 placeholder-gray-500 focus:outline-none focus:border-primary-500 focus:ring-1 focus:ring-primary-500 transition">
+                    <button onclick="scanDirectory()" id="scan-btn"
+                        class="mt-3 w-full bg-primary-600 hover:bg-primary-700 text-white font-medium py-2.5 px-4 rounded-lg text-sm transition flex items-center justify-center gap-2">
+                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                        扫描目录
+                    </button>
+                </div>
+
+                <!-- Settings -->
+                <div class="glass rounded-xl p-5">
+                    <h2 class="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">设置</h2>
+                    <div class="space-y-3">
+                        <div>
+                            <label class="text-xs text-gray-400 mb-1 block">输出目录 (总结文件保存位置)</label>
+                            <input id="output-dir" type="text" placeholder="例如 D:\VideoSummaries"
+                                class="w-full bg-slate-800/50 border border-slate-700 rounded-lg px-3 py-2 text-sm text-gray-200 placeholder-gray-500 focus:outline-none focus:border-primary-500 transition">
+                            <p class="text-xs text-gray-500 mt-1">在 config.yml 中配置默认值</p>
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-400 mb-1 block">Whisper 语音模型</label>
+                            <select id="whisper-model" class="w-full bg-slate-800/50 border border-slate-700 rounded-lg px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-primary-500">
+                                <option value="medium" selected>medium (推荐, GPU加速)</option>
+                                <option value="large-v3">large-v3 (最佳质量, 需更多显存)</option>
+                                <option value="small">small (快速)</option>
+                                <option value="base">base (最快)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="text-xs text-gray-400 mb-1 block">LLM 总结模型 (百炼云端)</label>
+                            <select id="llm-model" class="w-full bg-slate-800/50 border border-slate-700 rounded-lg px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-primary-500">
+                                <option value="qwen-plus" selected>qwen-plus (推荐, 免费额度)</option>
+                                <option value="qwen-turbo">qwen-turbo (更快)</option>
+                                <option value="qwen-max">qwen-max (最强)</option>
+                            </select>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Start Button -->
+                <button onclick="startSummarize()" id="start-btn" disabled
+                    class="w-full bg-gradient-to-r from-primary-600 to-purple-600 hover:from-primary-700 hover:to-purple-700 disabled:from-gray-700 disabled:to-gray-700 disabled:cursor-not-allowed text-white font-semibold py-3 px-4 rounded-xl text-sm transition shadow-lg shadow-primary-900/30 flex items-center justify-center gap-2">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                    开始批量总结
+                </button>
+
+                <!-- Progress -->
+                <div id="progress-panel" class="glass rounded-xl p-5 hidden">
+                    <h2 class="text-sm font-semibold text-gray-300 mb-3 uppercase tracking-wide">处理进度</h2>
+                    <div class="space-y-3">
+                        <div class="flex items-center justify-between text-xs">
+                            <span id="progress-text" class="text-gray-400">准备中...</span>
+                            <span id="progress-pct" class="text-primary-400 font-mono">0%</span>
+                        </div>
+                        <div class="w-full bg-slate-800 rounded-full h-2">
+                            <div id="progress-bar" class="progress-bar bg-gradient-to-r from-primary-500 to-purple-500 h-2 rounded-full" style="width:0%"></div>
+                        </div>
+                        <div id="progress-current" class="text-xs text-gray-500 truncate"></div>
+                    </div>
+                </div>
+
+                <!-- Log Console -->
+                <div id="log-panel" class="glass rounded-xl p-5 hidden">
+                    <div class="flex items-center justify-between mb-2">
+                        <h2 class="text-sm font-semibold text-gray-300 uppercase tracking-wide flex items-center gap-2">
+                            <span class="pulse-dot w-2 h-2 rounded-full bg-green-400 inline-block" id="log-dot"></span>
+                            实时日志
+                        </h2>
+                        <span id="log-count" class="text-xs text-gray-500"></span>
+                    </div>
+                    <div id="log-container" class="bg-slate-900/80 rounded-lg p-3 max-h-[300px] overflow-y-auto font-mono text-xs leading-5 space-y-0.5">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right Panel: Video List & Summary -->
+            <div class="lg:col-span-2 space-y-4">
+                <!-- Video List -->
+                <div id="video-list-panel" class="glass rounded-xl p-5">
+                    <div class="flex items-center justify-between mb-3">
+                        <h2 class="text-sm font-semibold text-gray-300 uppercase tracking-wide">视频列表</h2>
+                        <div class="flex items-center gap-3">
+                            <span id="selected-count" class="text-xs text-primary-400 hidden"></span>
+                            <span id="video-count" class="text-xs text-gray-500"></span>
+                        </div>
+                    </div>
+                    <div id="select-toolbar" class="hidden flex items-center gap-2 mb-3">
+                        <button onclick="selectAll()" class="text-xs px-3 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-gray-300 transition">全选</button>
+                        <button onclick="selectNone()" class="text-xs px-3 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-gray-300 transition">取消全选</button>
+                        <button onclick="selectUnsummarized()" class="text-xs px-3 py-1 rounded-md bg-slate-700 hover:bg-slate-600 text-gray-300 transition">选择未总结</button>
+                    </div>
+                    <div id="video-list" class="space-y-2 max-h-[400px] overflow-y-auto pr-1">
+                        <div class="text-center text-gray-500 text-sm py-8">
+                            请先输入视频目录路径并点击扫描
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Summary Viewer -->
+                <div id="summary-panel" class="glass rounded-xl p-5 hidden">
+                    <div class="flex items-center justify-between mb-3">
+                        <h2 class="text-sm font-semibold text-gray-300 uppercase tracking-wide">
+                            <span id="summary-title">视频总结</span>
+                        </h2>
+                        <button onclick="closeSummary()" class="text-gray-500 hover:text-gray-300 transition">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+                        </button>
+                    </div>
+                    <div id="summary-content" class="markdown-body max-h-[600px] overflow-y-auto pr-2"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentVideos = [];
+        let selectedPaths = new Set();
+        let currentTaskId = null;
+        let pollTimer = null;
+
+        // Initialize
+        document.addEventListener('DOMContentLoaded', () => {
+            checkHealth();
+            marked.setOptions({
+                highlight: (code, lang) => {
+                    if (lang && hljs.getLanguage(lang)) {
+                        return hljs.highlight(code, { language: lang }).value;
+                    }
+                    return hljs.highlightAuto(code).value;
+                },
+            });
+        });
+
+        async function checkHealth() {
+            try {
+                const resp = await fetch('/api/health');
+                const data = await resp.json();
+                const el = document.getElementById('api-status');
+                if (data.dashscope_configured) {
+                    el.innerHTML = '<span class="text-green-400">✅ 百炼 API 已配置</span>';
+                } else {
+                    el.innerHTML = '<span class="text-red-400">❌ 百炼 API Key 未配置</span> · <span class="text-gray-500">请在 config.yml 中设置</span>';
+                }
+                // Pre-fill output dir from server config
+                if (data.output_dir) {
+                    document.getElementById('output-dir').value = data.output_dir;
+                }
+            } catch (e) {
+                document.getElementById('api-status').innerHTML = '<span class="text-red-400">❌ 服务连接失败</span>';
+            }
+        }
+
+        async function scanDirectory() {
+            const dir = document.getElementById('dir-input').value.trim();
+            if (!dir) { alert('请输入目录路径'); return; }
+
+            const btn = document.getElementById('scan-btn');
+            btn.disabled = true;
+            btn.innerHTML = '<svg class="animate-spin w-4 h-4" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg> 扫描中...';
+
+            try {
+                const resp = await fetch('/api/scan', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ directory: dir, output_dir: document.getElementById('output-dir').value.trim() }),
+                });
+                const data = await resp.json();
+                if (!resp.ok) { alert(data.detail || '扫描失败'); return; }
+
+                currentVideos = data.videos;
+                selectedPaths.clear();
+                renderVideoList();
+                updateStartButton();
+            } catch (e) {
+                alert('请求失败: ' + e.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerHTML = '<svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg> 扫描目录';
+            }
+        }
+
+        function renderVideoList() {
+            const container = document.getElementById('video-list');
+            const countEl = document.getElementById('video-count');
+            const toolbar = document.getElementById('select-toolbar');
+
+            if (currentVideos.length === 0) {
+                container.innerHTML = '<div class="text-center text-gray-500 text-sm py-8">该目录下没有找到视频文件</div>';
+                countEl.textContent = '';
+                toolbar.classList.add('hidden');
+                return;
+            }
+
+            toolbar.classList.remove('hidden');
+            countEl.textContent = `共 ${currentVideos.length} 个视频`;
+            container.innerHTML = currentVideos.map((v, i) => {
+                const checked = selectedPaths.has(v.path) ? 'checked' : '';
+                return `
+                <div class="flex items-center gap-3 p-3 rounded-lg bg-slate-800/40 hover:bg-slate-800/70 transition card-hover" data-path="${escapeAttr(v.path)}">
+                    <input type="checkbox" ${checked} onchange="toggleSelect('${escapeJs(v.path)}', this.checked)"
+                        class="flex-shrink-0 w-4 h-4 rounded accent-primary-500 cursor-pointer">
+                    <div class="flex-shrink-0 w-8 h-8 rounded-lg bg-slate-700 flex items-center justify-center text-xs text-gray-400 font-mono">${i+1}</div>
+                    <div class="flex-1 min-w-0">
+                        <div class="text-sm text-gray-200 truncate" title="${v.name}">${v.name}</div>
+                        <div class="text-xs text-gray-500">${v.size_mb} MB · ${v.relative_path}</div>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        ${v.has_summary
+                            ? `<span class="status-badge bg-green-900/50 text-green-400 border border-green-800">已总结</span>
+                               <button onclick="viewSummary('${escapeJs(v.path)}')" class="text-primary-400 hover:text-primary-300 text-xs transition">查看</button>`
+                            : `<span class="status-badge bg-slate-700 text-gray-400">待处理</span>`
+                        }
+                    </div>
+                </div>`;
+            }).join('');
+            updateSelectedCount();
+        }
+
+        function escapeAttr(str) {
+            return str.replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        }
+
+        function toggleSelect(path, checked) {
+            if (checked) { selectedPaths.add(path); } else { selectedPaths.delete(path); }
+            updateSelectedCount();
+            updateStartButton();
+        }
+
+        function selectAll() {
+            currentVideos.forEach(v => selectedPaths.add(v.path));
+            renderVideoList();
+            updateStartButton();
+        }
+
+        function selectNone() {
+            selectedPaths.clear();
+            renderVideoList();
+            updateStartButton();
+        }
+
+        function selectUnsummarized() {
+            selectedPaths.clear();
+            currentVideos.filter(v => !v.has_summary).forEach(v => selectedPaths.add(v.path));
+            renderVideoList();
+            updateStartButton();
+        }
+
+        function updateSelectedCount() {
+            const el = document.getElementById('selected-count');
+            if (selectedPaths.size > 0) {
+                el.textContent = `已选 ${selectedPaths.size} 个`;
+                el.classList.remove('hidden');
+            } else {
+                el.classList.add('hidden');
+            }
+        }
+
+        function updateStartButton() {
+            const btn = document.getElementById('start-btn');
+            const count = selectedPaths.size;
+            btn.disabled = count === 0;
+            if (count > 0) {
+                btn.innerHTML = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> 开始总结 (${count} 个视频)`;
+            } else {
+                btn.innerHTML = `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg> 请先选择视频`;
+            }
+        }
+
+        function escapeHtml(str) {
+            return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+        }
+
+        function escapeJs(str) {
+            return str.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        }
+
+        async function viewSummary(videoPath) {
+            try {
+                const outputDir = document.getElementById('output-dir').value.trim();
+                const resp = await fetch(`/api/summary?path=${encodeURIComponent(videoPath)}&output_dir=${encodeURIComponent(outputDir)}`);
+                const data = await resp.json();
+                if (!resp.ok) { alert(data.detail); return; }
+
+                const panel = document.getElementById('summary-panel');
+                const content = document.getElementById('summary-content');
+                const title = document.getElementById('summary-title');
+
+                title.textContent = videoPath.split('\\').pop().split('/').pop();
+                content.innerHTML = marked.parse(data.content);
+                content.querySelectorAll('pre code').forEach(b => hljs.highlightElement(b));
+                panel.classList.remove('hidden');
+                panel.scrollIntoView({ behavior: 'smooth' });
+            } catch (e) {
+                alert('加载失败: ' + e.message);
+            }
+        }
+
+        function closeSummary() {
+            document.getElementById('summary-panel').classList.add('hidden');
+        }
+
+        async function startSummarize() {
+            if (selectedPaths.size === 0) { alert('请先选择要总结的视频'); return; }
+
+            const outputDir = document.getElementById('output-dir').value.trim();
+            if (!outputDir) { alert('请设置输出目录'); return; }
+
+            const btn = document.getElementById('start-btn');
+            btn.disabled = true;
+
+            const reqBody = {
+                video_paths: Array.from(selectedPaths),
+                whisper_model: document.getElementById('whisper-model').value,
+                llm_model: document.getElementById('llm-model').value,
+                output_dir: outputDir,
+            };
+
+            try {
+                const resp = await fetch('/api/summarize', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(reqBody),
+                });
+                const data = await resp.json();
+                if (!resp.ok) { alert(data.detail || '启动失败'); btn.disabled = false; return; }
+
+                currentTaskId = data.task_id;
+                document.getElementById('progress-panel').classList.remove('hidden');
+                pollProgress();
+            } catch (e) {
+                alert('请求失败: ' + e.message);
+                btn.disabled = false;
+            }
+        }
+
+        function pollProgress() {
+            if (pollTimer) clearInterval(pollTimer);
+            pollTimer = setInterval(async () => {
+                if (!currentTaskId) return;
+                try {
+                    const resp = await fetch(`/api/task/${currentTaskId}`);
+                    if (!resp.ok) {
+                        clearInterval(pollTimer);
+                        pollTimer = null;
+                        currentTaskId = null;
+                        document.getElementById('start-btn').disabled = false;
+                        document.getElementById('progress-current').textContent = '⚠️ 任务已丢失（服务可能已重启），请重新开始';
+                        const dot = document.getElementById('log-dot');
+                        if (dot) { dot.classList.remove('pulse-dot','bg-green-400'); dot.classList.add('bg-gray-500'); }
+                        return;
+                    }
+                    const data = await resp.json();
+
+                    const pct = data.total > 0 ? Math.round((data.completed / data.total) * 100) : 0;
+                    document.getElementById('progress-bar').style.width = pct + '%';
+                    document.getElementById('progress-pct').textContent = pct + '%';
+                    document.getElementById('progress-text').textContent = `${data.completed}/${data.total} 个视频已完成`;
+                    document.getElementById('progress-current').textContent = data.current_file
+                        ? `${data.current_step} - ${data.current_file}`
+                        : data.current_step;
+
+                    // Update log panel
+                    if (data.logs && data.logs.length > 0) {
+                        const logPanel = document.getElementById('log-panel');
+                        logPanel.classList.remove('hidden');
+                        const logContainer = document.getElementById('log-container');
+                        const wasScrolledToBottom = logContainer.scrollHeight - logContainer.scrollTop - logContainer.clientHeight < 30;
+                        document.getElementById('log-count').textContent = data.logs.length + ' 条';
+                        logContainer.innerHTML = data.logs.map(l => {
+                            let cls = 'text-gray-400';
+                            if (l.includes('✅')) cls = 'text-green-400';
+                            else if (l.includes('❌')) cls = 'text-red-400';
+                            else if (l.includes('▶️')) cls = 'text-blue-400';
+                            else if (l.includes('🤖')) cls = 'text-purple-400';
+                            else if (l.includes('📁')) cls = 'text-yellow-300';
+                            else if (l.includes('🎉')) cls = 'text-green-300 font-semibold';
+                            return `<div class="${cls}">${escapeHtml(l)}</div>`;
+                        }).join('');
+                        if (wasScrolledToBottom) {
+                            logContainer.scrollTop = logContainer.scrollHeight;
+                        }
+                    }
+
+                    // Update video list statuses
+                    if (data.results && data.results.length > 0) {
+                        data.results.forEach(r => {
+                            const idx = currentVideos.findIndex(v => v.name === r.video);
+                            if (idx !== -1) {
+                                if (r.status === 'success' || r.status === 'skipped') {
+                                    currentVideos[idx].has_summary = true;
+                                    currentVideos[idx].summary_path = r.summary_path;
+                                }
+                            }
+                        });
+                        renderVideoList();
+                    }
+
+                    if (data.status === 'completed') {
+                        clearInterval(pollTimer);
+                        pollTimer = null;
+                        currentTaskId = null;
+                        document.getElementById('start-btn').disabled = false;
+                        document.getElementById('progress-current').textContent = '✅ 全部处理完成！';
+                        const dot = document.getElementById('log-dot');
+                        if (dot) { dot.classList.remove('pulse-dot','bg-green-400'); dot.classList.add('bg-gray-500'); }
+
+                        if (data.errors.length > 0) {
+                            const errMsg = data.errors.map(e => `${e.video}: ${e.error}`).join('\n');
+                            alert(`处理完成，但有 ${data.errors.length} 个错误:\n${errMsg}`);
+                        }
+
+                        // Refresh scan to update statuses
+                        scanDirectory();
+                    }
+                } catch (e) {
+                    console.error('Poll error:', e);
+                }
+            }, 2000);
+        }
+
+        // Allow Enter key in directory input
+        document.getElementById('dir-input').addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') scanDirectory();
+        });
+    </script>
+</body>
+</html>
