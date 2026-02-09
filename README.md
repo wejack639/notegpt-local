@@ -1,93 +1,96 @@
 # NoteGPT Local - 本地视频总结工具
 
-类似 [notegpt.io](https://notegpt.io/video-summarizer) 的本地视频总结工具，使用 Whisper 进行语音识别，Qwen2.5 进行智能总结。
+类似 [notegpt.io](https://notegpt.io/video-summarizer) 的本地视频总结工具，使用 OpenAI Whisper 进行语音识别，阿里云百炼 DashScope API 进行智能总结。
 
 ## 功能特性
 
-- 📁 扫描本地视频目录，支持常见视频格式（mp4, mkv, avi, mov 等）
-- 🎙️ 使用 faster-whisper 进行高质量中文语音转录（GPU 加速）
-- 🤖 使用 Qwen2.5 本地大模型生成结构化视频总结
-- 📝 总结包含：视频摘要、关键要点、详细笔记、重要概念、行动项
-- 💾 转录文本和总结自动保存为本地文件
-- 🔄 支持断点续传（已处理的视频自动跳过）
-- 🌐 现代化 Web 界面，实时查看处理进度
+- **视频扫描** — 扫描本地目录，支持 mp4、mkv、avi、mov、webm、ts、flv、wmv 等格式
+- **语音转录** — 使用 openai-whisper (PyTorch) 进行中文语音转录，支持 CUDA GPU 加速
+- **AI 总结** — 通过阿里云百炼 DashScope API (qwen-plus/qwen-turbo/qwen-max) 生成结构化中文总结
+- **播放器** — 内置视频播放页面：左侧播放视频 + 转录时间轴，右侧显示总结内容，点击时间轴自动跳转
+- **H.265 支持** — 自动检测视频编码，H.265 (HEVC) 视频实时流式转码为 H.264 供浏览器播放
+- **可配置输出** — 总结 `.md` 文件输出到指定目录，转录 `.json` 文件保留在视频旁
+- **断点续传** — 已处理的视频自动跳过，支持增量处理
+- **Web 界面** — 现代化深色主题 UI，实时查看处理进度
 
 ## 系统要求
 
-- **GPU**: NVIDIA 显卡，8GB+ 显存（推荐，也支持 CPU 模式）
-- **内存**: 16GB+（推荐 32GB+）
 - **Python**: 3.10+
-- **FFmpeg**: 需要安装并加入 PATH
-- **Ollama**: 需要安装并运行
+- **GPU**: NVIDIA 显卡 + CUDA（推荐，Whisper 转录速度提升 10 倍以上）
+- **内存**: 16GB+
+- **DashScope API Key**: [阿里云百炼](https://bailian.console.aliyun.com/) 申请
 
-## 安装步骤
+> FFmpeg 无需单独安装，项目通过 `imageio-ffmpeg` 包自带。
 
-### 1. 安装 FFmpeg
+## 快速开始
 
-从 [FFmpeg 官网](https://ffmpeg.org/download.html) 下载并安装，确保 `ffmpeg` 命令可用：
-```bash
-ffmpeg -version
-```
-
-### 2. 安装 Ollama
-
-从 [Ollama 官网](https://ollama.com) 下载安装，然后拉取推荐模型：
-```bash
-# 拉取 Qwen2.5 14B 模型（推荐，约 9GB）
-ollama pull qwen2.5:14b
-
-# 或者使用 7B 模型（更快，约 4.7GB）
-ollama pull qwen2.5:7b
-```
-
-### 3. 安装 CUDA 工具包（GPU 用户）
-
-如果使用 GPU 加速，需要安装 [CUDA Toolkit](https://developer.nvidia.com/cuda-downloads) 和 [cuDNN](https://developer.nvidia.com/cudnn)。
-
-### 4. 安装 Python 依赖
+### 1. 安装依赖
 
 ```bash
-# 建议使用虚拟环境
-python -m venv venv
-venv\Scripts\activate  # Windows
-# source venv/bin/activate  # Linux/Mac
-
 pip install -r requirements.txt
 ```
 
-### 5. 启动服务
+如需 GPU 加速，确保已安装 [CUDA Toolkit](https://developer.nvidia.com/cuda-downloads) 和对应版本的 PyTorch。
+
+### 2. 配置
+
+复制示例配置文件并填写你的 API Key：
+
+```bash
+cp config.yml.example config.yml
+```
+
+编辑 `config.yml`：
+
+```yaml
+key: your-dashscope-api-key
+output_dir: D:\VideoSummaries
+```
+
+| 配置项 | 说明 |
+|--------|------|
+| `key` | 阿里云百炼 DashScope API Key |
+| `output_dir` | 总结文件的默认输出目录 |
+
+### 3. 启动
 
 ```bash
 python run.py
 ```
 
-打开浏览器访问 http://localhost:8765
+浏览器访问 **http://localhost:8765**
 
 ## 使用说明
 
-1. 在 Web 界面输入视频目录路径（如 `D:\Videos\教程`）
-2. 点击「扫描目录」查看所有视频文件
-3. 根据需要调整模型设置：
-   - **Whisper 模型**: `large-v3` 效果最好，`medium` 速度更快
-   - **计算设备**: 有 GPU 选 CUDA，否则选 CPU
-   - **精度**: GPU 用 float16，CPU 用 float32，显存不足可用 int8
-   - **LLM 模型**: `qwen2.5:14b` 效果最好
+1. 输入视频目录路径和输出目录
+2. 点击「扫描目录」查看视频列表
+3. 勾选需要总结的视频，选择 DashScope 模型（默认 `qwen-plus`）
 4. 点击「开始批量总结」
-5. 等待处理完成，点击「查看」按钮阅读总结
+5. 处理完成后，点击「查看」阅读总结，或点击「播放」打开播放器
+
+### 播放器页面
+
+点击已总结视频的「播放」按钮，打开独立播放页面：
+
+- **左上** — 视频播放器（H.265 自动实时转码）
+- **左下** — 转录时间轴（点击跳转，当前片段自动高亮）
+- **右侧** — Markdown 总结内容
 
 ## 输出文件
 
-对于每个视频文件，会在同目录下生成：
-- `视频名_transcript.json` - 带时间戳的转录文本
-- `视频名_summary.md` - Markdown 格式的视频总结
+| 文件 | 位置 | 说明 |
+|------|------|------|
+| `视频名_transcript.json` | 视频同目录 | 带时间戳的转录文本（含 segments） |
+| `视频名_summary.md` | 配置的输出目录 | Markdown 格式的结构化总结 |
 
 ## 技术架构
 
 ```
-视频文件 → FFmpeg(提取音频) → faster-whisper(语音转文字) → Qwen2.5(智能总结) → Markdown文件
+视频文件 → imageio-ffmpeg(提取音频) → openai-whisper(语音转文字) → DashScope API(智能总结) → Markdown
 ```
 
-- **后端**: FastAPI (Python)
-- **语音识别**: faster-whisper (基于 CTranslate2，GPU 加速)
-- **文本总结**: Ollama + Qwen2.5
+- **后端**: FastAPI + Uvicorn
+- **语音识别**: openai-whisper (PyTorch, CUDA 加速)
+- **文本总结**: 阿里云百炼 DashScope API (OpenAI 兼容接口)
+- **视频播放**: ffmpeg 实时流式转码 (H.265 → H.264)
 - **前端**: TailwindCSS + Vanilla JS
