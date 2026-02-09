@@ -1,0 +1,11 @@
+config.yml
+需求.md
+test_dashscope.py
+test_dashscope_summary.md
+test_model.py
+test_single.py
+test_summary.md
+test_transcript.json
+__pycache__/
+*.pyc
+.env

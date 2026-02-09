@@ -6,13 +6,15 @@ import os
 import re
 import json
 import asyncio
+import subprocess
 import logging
 from typing import Optional
 from datetime import datetime
 
+import imageio_ffmpeg
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.responses import HTMLResponse, FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from app.transcriber import transcribe_video
@@ -75,6 +77,103 @@ class TaskStatus(BaseModel):
 async def index():
     """Serve the main page."""
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+@app.get("/player", response_class=HTMLResponse)
+async def player_page():
+    """Serve the player page."""
+    return FileResponse(os.path.join(STATIC_DIR, "player.html"))
+
+
+# ── Video codec helpers ──
+_ffmpeg_exe = imageio_ffmpeg.get_ffmpeg_exe()
+
+# Cache codec detection results: video_path -> codec_name
+_codec_cache: dict[str, str] = {}
+
+
+def _get_video_codec(video_path: str) -> str:
+    """Detect the video codec of a file using ffmpeg -i."""
+    if video_path in _codec_cache:
+        return _codec_cache[video_path]
+    try:
+        cmd = [_ffmpeg_exe, "-i", video_path]
+        result = subprocess.run(
+            cmd, capture_output=True, timeout=15,
+            encoding="utf-8", errors="replace",
+        )
+        for line in result.stderr.split("\n"):
+            if "Video:" in line:
+                codec_part = line.split("Video:")[1].strip().split()
+                if codec_part:
+                    codec = codec_part[0].strip(",").lower()
+                    logger.info(f"Detected video codec: {codec} for {os.path.basename(video_path)}")
+                    _codec_cache[video_path] = codec
+                    return codec
+    except Exception as e:
+        logger.warning(f"Could not detect codec for {video_path}: {e}")
+    return "unknown"
+
+
+def _is_browser_compatible(codec: str) -> bool:
+    """Check if the video codec is natively supported in browsers."""
+    return codec in ("h264", "vp8", "vp9", "av1", "theora")
+
+
+def _stream_transcode(video_path: str):
+    """Generator: real-time transcode video to H.264 fragmented MP4 via ffmpeg stdout."""
+    cmd = [
+        _ffmpeg_exe,
+        "-i", video_path,
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23",
+        "-c:a", "aac", "-b:a", "128k",
+        "-f", "mp4",
+        "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+        "-y", "pipe:1",
+    ]
+    logger.info(f"Stream-transcoding H.265→H.264: {os.path.basename(video_path)}")
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        while True:
+            chunk = proc.stdout.read(64 * 1024)  # 64 KB chunks
+            if not chunk:
+                break
+            yield chunk
+    finally:
+        proc.stdout.close()
+        proc.wait()
+
+
+@app.get("/api/video")
+async def serve_video(path: str):
+    """Serve a video file. Auto stream-transcodes H.265 to H.264."""
+    if not os.path.isfile(path):
+        raise HTTPException(status_code=404, detail="视频文件不存在")
+
+    codec = await asyncio.to_thread(_get_video_codec, path)
+    if _is_browser_compatible(codec):
+        return FileResponse(path, media_type="video/mp4",
+                            filename=os.path.basename(path))
+
+    # H.265 or other incompatible codec → stream-transcode on the fly
+    from urllib.parse import quote
+    safe_name = quote(os.path.basename(path))
+    return StreamingResponse(
+        _stream_transcode(path),
+        media_type="video/mp4",
+        headers={"Content-Disposition": f"inline; filename*=UTF-8''{safe_name}"},
+    )
+
+
+@app.get("/api/transcript")
+async def get_transcript(path: str):
+    """Get transcript JSON for a video."""
+    transcript_path = _get_transcript_path(path)
+    if not os.path.exists(transcript_path):
+        raise HTTPException(status_code=404, detail="转录文件不存在")
+    with open(transcript_path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return data
 
 
 @app.get("/api/health")

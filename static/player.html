@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NoteGPT Local - 视频播放</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/styles/github-dark.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+        .glass { background: rgba(255,255,255,0.05); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1); }
+        .gradient-bg { background: linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #0f172a 100%); }
+
+        /* Transcript segment styles */
+        .seg-item { cursor: pointer; transition: all 0.2s ease; border-left: 3px solid transparent; }
+        .seg-item:hover { background: rgba(99,102,241,0.15); border-left-color: #6366f1; }
+        .seg-item.active { background: rgba(99,102,241,0.25); border-left-color: #818cf8; }
+        .seg-item .seg-time { font-variant-numeric: tabular-nums; }
+
+        /* Markdown styles */
+        .markdown-body { color: #e2e8f0; line-height: 1.8; }
+        .markdown-body h1 { font-size: 1.4rem; font-weight: 700; margin: 1.2rem 0 0.8rem; color: #f1f5f9; border-bottom: 1px solid #334155; padding-bottom: 0.5rem; }
+        .markdown-body h2 { font-size: 1.2rem; font-weight: 600; margin: 1rem 0 0.6rem; color: #e2e8f0; }
+        .markdown-body h3 { font-size: 1.05rem; font-weight: 600; margin: 0.8rem 0 0.4rem; color: #cbd5e1; }
+        .markdown-body p { margin: 0.4rem 0; }
+        .markdown-body ul, .markdown-body ol { margin: 0.4rem 0; padding-left: 1.5rem; }
+        .markdown-body li { margin: 0.2rem 0; }
+        .markdown-body code { background: #1e293b; padding: 0.15rem 0.4rem; border-radius: 0.25rem; font-size: 0.85rem; color: #a5b4fc; }
+        .markdown-body pre { background: #0f172a; border-radius: 0.5rem; padding: 1rem; margin: 0.6rem 0; overflow-x: auto; border: 1px solid #1e293b; }
+        .markdown-body pre code { background: none; padding: 0; color: #e2e8f0; }
+        .markdown-body blockquote { border-left: 3px solid #6366f1; padding-left: 1rem; margin: 0.6rem 0; color: #94a3b8; }
+        .markdown-body hr { border-color: #334155; margin: 1rem 0; }
+        .markdown-body strong { color: #f1f5f9; }
+        .markdown-body table { border-collapse: collapse; width: 100%; margin: 0.6rem 0; }
+        .markdown-body th, .markdown-body td { border: 1px solid #334155; padding: 0.4rem 0.6rem; text-align: left; font-size: 0.9rem; }
+        .markdown-body th { background: #1e293b; font-weight: 600; }
+
+        /* Custom scrollbar */
+        ::-webkit-scrollbar { width: 5px; }
+        ::-webkit-scrollbar-track { background: #1e293b; }
+        ::-webkit-scrollbar-thumb { background: #475569; border-radius: 3px; }
+
+        /* Tab styles */
+        .tab-btn { transition: all 0.2s; }
+        .tab-btn.active { color: #818cf8; border-bottom: 2px solid #818cf8; }
+        .tab-btn:not(.active) { color: #94a3b8; border-bottom: 2px solid transparent; }
+        .tab-btn:hover:not(.active) { color: #cbd5e1; }
+    </style>
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: { extend: { colors: { primary: { 50:'#eef2ff',100:'#e0e7ff',200:'#c7d2fe',300:'#a5b4fc',400:'#818cf8',500:'#6366f1',600:'#4f46e5',700:'#4338ca',800:'#3730a3',900:'#312e81' }}}}
+        }
+    </script>
+</head>
+<body class="gradient-bg min-h-screen text-gray-200">
+    <!-- Top Bar -->
+    <div class="flex items-center gap-3 px-4 py-2 bg-slate-900/80 border-b border-slate-700/50">
+        <a href="/" class="flex items-center gap-2 text-gray-400 hover:text-gray-200 transition text-sm">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"/></svg>
+            返回列表
+        </a>
+        <span class="text-slate-600">|</span>
+        <h1 id="video-title" class="text-sm font-medium text-gray-300 truncate flex-1">加载中...</h1>
+    </div>
+
+    <!-- Main Layout -->
+    <div class="flex h-[calc(100vh-41px)]">
+        <!-- Left: Video + Transcript -->
+        <div class="flex flex-col w-[55%] min-w-0 border-r border-slate-700/50">
+            <!-- Video Player -->
+            <div class="bg-black flex-shrink-0">
+                <video id="video-player" class="w-full max-h-[45vh] object-contain" controls>
+                    您的浏览器不支持视频播放
+                </video>
+            </div>
+
+            <!-- Transcript Panel -->
+            <div class="flex-1 flex flex-col min-h-0 bg-slate-900/40">
+                <div class="flex items-center justify-between px-4 py-2 border-b border-slate-700/50 flex-shrink-0">
+                    <div class="flex items-center gap-2">
+                        <svg class="w-4 h-4 text-primary-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                        <span class="text-xs font-semibold text-gray-300 uppercase tracking-wide">Transcript</span>
+                    </div>
+                    <span id="seg-count" class="text-xs text-gray-500"></span>
+                </div>
+                <div id="transcript-container" class="flex-1 overflow-y-auto px-2 py-1">
+                    <div class="text-center text-gray-500 text-sm py-8">加载转录文件中...</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Right: Summary -->
+        <div class="flex-1 flex flex-col min-w-0 min-h-0">
+            <!-- Tabs -->
+            <div class="flex items-center gap-1 px-4 py-2 border-b border-slate-700/50 flex-shrink-0">
+                <button class="tab-btn active px-3 py-1 text-sm font-medium" data-tab="summary">
+                    📝 Summary
+                </button>
+            </div>
+            <!-- Summary Content -->
+            <div id="summary-container" class="flex-1 overflow-y-auto px-5 py-4">
+                <div class="text-center text-gray-500 text-sm py-8">加载总结中...</div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let segments = [];
+        let activeSegIdx = -1;
+        let videoPath = '';
+        let outputDir = '';
+
+        document.addEventListener('DOMContentLoaded', () => {
+            marked.setOptions({
+                highlight: (code, lang) => {
+                    if (lang && hljs.getLanguage(lang)) return hljs.highlight(code, { language: lang }).value;
+                    return hljs.highlightAuto(code).value;
+                },
+            });
+
+            // Parse URL params
+            const params = new URLSearchParams(window.location.search);
+            videoPath = params.get('path') || '';
+            outputDir = params.get('output_dir') || '';
+
+            if (!videoPath) {
+                document.getElementById('video-title').textContent = '缺少视频路径参数';
+                return;
+            }
+
+            const fileName = videoPath.split('\\').pop().split('/').pop();
+            document.getElementById('video-title').textContent = fileName;
+            document.title = fileName + ' - NoteGPT Local';
+
+            loadVideo();
+            loadTranscript();
+            loadSummary();
+        });
+
+        function loadVideo() {
+            const player = document.getElementById('video-player');
+            // Backend auto stream-transcodes H.265 → H.264, just load directly
+            player.src = `/api/video?path=${encodeURIComponent(videoPath)}`;
+
+            player.addEventListener('timeupdate', () => {
+                const t = player.currentTime;
+                let newIdx = -1;
+                for (let i = 0; i < segments.length; i++) {
+                    if (t >= segments[i].start && t < segments[i].end) {
+                        newIdx = i;
+                        break;
+                    }
+                }
+                if (newIdx === -1) {
+                    for (let i = segments.length - 1; i >= 0; i--) {
+                        if (t >= segments[i].start) {
+                            newIdx = i;
+                            break;
+                        }
+                    }
+                }
+                if (newIdx !== activeSegIdx) {
+                    setActiveSegment(newIdx);
+                }
+            });
+        }
+
+        async function loadTranscript() {
+            try {
+                const resp = await fetch(`/api/transcript?path=${encodeURIComponent(videoPath)}`);
+                if (!resp.ok) {
+                    document.getElementById('transcript-container').innerHTML =
+                        '<div class="text-center text-gray-500 text-sm py-8">暂无转录文件</div>';
+                    return;
+                }
+                const data = await resp.json();
+                segments = data.segments || [];
+                renderTranscript();
+            } catch (e) {
+                document.getElementById('transcript-container').innerHTML =
+                    `<div class="text-center text-red-400 text-sm py-8">加载失败: ${e.message}</div>`;
+            }
+        }
+
+        function renderTranscript() {
+            const container = document.getElementById('transcript-container');
+            document.getElementById('seg-count').textContent = `${segments.length} 段`;
+
+            if (segments.length === 0) {
+                container.innerHTML = '<div class="text-center text-gray-500 text-sm py-8">无转录片段</div>';
+                return;
+            }
+
+            container.innerHTML = segments.map((seg, i) => `
+                <div class="seg-item flex gap-3 px-3 py-2 rounded-md my-0.5" data-idx="${i}" onclick="seekTo(${seg.start})">
+                    <span class="seg-time text-xs text-primary-400 font-mono flex-shrink-0 pt-0.5 w-12 text-right">${formatTime(seg.start)}</span>
+                    <span class="text-sm text-gray-300 leading-relaxed">${escapeHtml(seg.text)}</span>
+                </div>
+            `).join('');
+        }
+
+        function setActiveSegment(idx) {
+            // Remove old active
+            if (activeSegIdx >= 0) {
+                const old = document.querySelector(`.seg-item[data-idx="${activeSegIdx}"]`);
+                if (old) old.classList.remove('active');
+            }
+            activeSegIdx = idx;
+            if (idx >= 0) {
+                const el = document.querySelector(`.seg-item[data-idx="${idx}"]`);
+                if (el) {
+                    el.classList.add('active');
+                    // Scroll into view if needed
+                    const container = document.getElementById('transcript-container');
+                    const rect = el.getBoundingClientRect();
+                    const containerRect = container.getBoundingClientRect();
+                    if (rect.top < containerRect.top || rect.bottom > containerRect.bottom) {
+                        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                    }
+                }
+            }
+        }
+
+        function seekTo(time) {
+            const player = document.getElementById('video-player');
+            player.currentTime = time;
+            player.play();
+        }
+
+        async function loadSummary() {
+            try {
+                const resp = await fetch(`/api/summary?path=${encodeURIComponent(videoPath)}&output_dir=${encodeURIComponent(outputDir)}`);
+                if (!resp.ok) {
+                    document.getElementById('summary-container').innerHTML =
+                        '<div class="text-center text-gray-500 text-sm py-8">暂无总结内容</div>';
+                    return;
+                }
+                const data = await resp.json();
+                const container = document.getElementById('summary-container');
+                container.innerHTML = `<div class="markdown-body">${marked.parse(data.content)}</div>`;
+                container.querySelectorAll('pre code').forEach(b => hljs.highlightElement(b));
+            } catch (e) {
+                document.getElementById('summary-container').innerHTML =
+                    `<div class="text-center text-red-400 text-sm py-8">加载失败: ${e.message}</div>`;
+            }
+        }
+
+        function formatTime(seconds) {
+            const m = Math.floor(seconds / 60);
+            const s = Math.floor(seconds % 60);
+            return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
+        }
+
+        function escapeHtml(str) {
+            return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+    </script>
+</body>
+</html>
