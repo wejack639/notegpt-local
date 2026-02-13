@@ -102,12 +102,32 @@ def transcribe_video(video_path: str, model_size: str = "medium",
         _log("加载音频数据...")
         audio_data = _load_wav(audio_path)
         duration = len(audio_data) / 16000.0
+
+        # Guard: empty or extremely short audio causes Whisper reshape crash
+        if len(audio_data) == 0:
+            _log("⚠️ 视频无音频轨道，跳过转录")
+            logger.warning(f"No audio data in {video_path}")
+            return {"text": "", "segments": [], "language": "zh", "duration": 0}
+        if duration < 1.0:
+            # Pad to 1 second of silence so Whisper can process it
+            _log(f"⚠️ 音频过短 ({duration:.2f}s)，补齐至1秒")
+            pad_len = 16000 - len(audio_data)
+            audio_data = np.concatenate([audio_data, np.zeros(pad_len, dtype=np.float32)])
+            duration = 1.0
+
         duration_str = f"{int(duration//60)}分{int(duration%60)}秒"
         _log(f"音频时长: {duration_str}，开始语音识别...")
 
         logger.info(f"Transcribing: {video_path} ({duration_str})")
         t0 = time.time()
-        result = whisper.transcribe(model, audio_data, language="zh", verbose=False)
+        try:
+            result = whisper.transcribe(model, audio_data, language="zh", verbose=False)
+        except RuntimeError as e:
+            if "reshape" in str(e):
+                _log(f"⚠️ Whisper 无法处理此音频（reshape 错误），返回空转录")
+                logger.warning(f"Whisper reshape error for {video_path}: {e}")
+                return {"text": "", "segments": [], "language": "zh", "duration": duration}
+            raise
         elapsed = time.time() - t0
 
         segments = []

@@ -67,6 +67,7 @@ class SummarizeRequest(BaseModel):
     whisper_model: str = "medium"
     llm_model: str = "qwen-plus"
     output_dir: str = ""
+    concurrency: int = 2  # Number of concurrent DashScope API calls
 
 
 class TaskStatus(BaseModel):
@@ -249,9 +250,11 @@ async def start_summarize(req: SummarizeRequest, background_tasks: BackgroundTas
         "logs": [],
     }
 
+    concurrency = max(1, min(req.concurrency, 8))  # Clamp 1-8
+
     background_tasks.add_task(
         _process_videos, task_id, videos,
-        req.whisper_model, req.llm_model, output_dir
+        req.whisper_model, req.llm_model, output_dir, concurrency
     )
 
     return {"task_id": task_id, "total_videos": len(videos)}
@@ -314,115 +317,144 @@ def _get_transcript_path(video_path: str) -> str:
 
 async def _process_videos(task_id: str, videos: list[str],
                           whisper_model: str, llm_model: str,
-                          output_dir: str):
-    """Background task to process all videos."""
+                          output_dir: str, concurrency: int = 2):
+    """Background task: sequential transcription + concurrent summarization pipeline."""
     task = tasks[task_id]
+    summarize_sem = asyncio.Semaphore(concurrency)
+    pending_tasks: list[asyncio.Task] = []
+    completed_count = 0  # Tracks fully-finished videos (transcribe+summarize or skip)
 
     def add_log(msg: str):
         """Add a log entry with timestamp to the task."""
         ts = datetime.now().strftime("%H:%M:%S")
         entry = f"[{ts}] {msg}"
         task["logs"].append(entry)
-        # Keep only last 200 logs to avoid memory issues
         if len(task["logs"]) > 200:
             task["logs"] = task["logs"][-200:]
 
-    add_log(f"📁 输出目录: {output_dir}")
+    def mark_completed():
+        nonlocal completed_count
+        completed_count += 1
+        task["completed"] = completed_count
 
+    add_log(f"📁 输出目录: {output_dir}  |  并发总结数: {concurrency}")
+
+    async def _do_summarize(video_path: str, video_name: str,
+                            transcript_data: dict, idx: int):
+        """Summarize a single video (runs concurrently, gated by semaphore)."""
+        summary_path = _get_summary_path(video_path, output_dir)
+        async with summarize_sem:
+            try:
+                if not transcript_data.get("text", "").strip():
+                    add_log(f"⚠️ [{idx+1}/{len(videos)}] {video_name} 转录为空，跳过总结")
+                    mark_completed()
+                    task["results"].append({
+                        "video": video_name, "status": "skipped",
+                        "message": "转录文本为空",
+                    })
+                    return
+                add_log(f"🤖 [{idx+1}/{len(videos)}] {video_name} 正在生成总结 ({llm_model})...")
+                logger.info(f"[{idx+1}/{len(videos)}] Summarizing: {video_name}")
+                summary = await summarize_transcript(
+                    transcript_data["text"],
+                    video_name,
+                    duration=transcript_data.get("duration", 0),
+                    model=llm_model,
+                )
+
+                header = (
+                    f"# {video_name}\n\n"
+                    f"> 生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+                    f"> 视频路径: `{video_path}`\n"
+                )
+                if transcript_data.get("duration"):
+                    d = transcript_data["duration"]
+                    header += f"> 视频时长: {int(d//60)}分{int(d%60)}秒\n"
+                header += "\n---\n\n"
+
+                with open(summary_path, "w", encoding="utf-8") as f:
+                    f.write(header + summary)
+
+                logger.info(f"Summary saved: {summary_path}")
+                add_log(f"✅ [{idx+1}/{len(videos)}] {video_name} 总结完成")
+                mark_completed()
+                task["results"].append({
+                    "video": video_name,
+                    "status": "success",
+                    "summary_path": summary_path,
+                })
+            except Exception as e:
+                logger.error(f"Summarize error {video_name}: {e}", exc_info=True)
+                add_log(f"❌ [{idx+1}/{len(videos)}] {video_name} 总结失败: {str(e)}")
+                mark_completed()
+                task["errors"].append({"video": video_name, "error": str(e)})
+                task["results"].append({
+                    "video": video_name, "status": "error", "error": str(e),
+                })
+
+    # ── Main pipeline: transcribe sequentially, summarize concurrently ──
     for i, video_path in enumerate(videos):
         video_name = os.path.basename(video_path)
         summary_path = _get_summary_path(video_path, output_dir)
 
         # Skip if already summarized
         if os.path.exists(summary_path):
-            task["completed"] = i + 1
-            add_log(f"✅ {video_name} - 已存在总结，跳过")
+            add_log(f"✅ [{i+1}/{len(videos)}] {video_name} - 已存在总结，跳过")
+            mark_completed()
             task["results"].append({
-                "video": video_name,
-                "status": "skipped",
+                "video": video_name, "status": "skipped",
                 "summary_path": summary_path,
                 "message": "已存在总结文件，跳过",
             })
             continue
 
         try:
-            # Step 1: Transcribe
+            # Step 1: Transcribe (sequential — GPU bound)
             task["current_file"] = video_name
             task["current_step"] = f"正在转录 ({i+1}/{len(videos)})"
-            add_log(f"▶️ 开始处理: {video_name} ({i+1}/{len(videos)})")
+            add_log(f"▶️ [{i+1}/{len(videos)}] 开始转录: {video_name}")
             logger.info(f"[{i+1}/{len(videos)}] Transcribing: {video_name}")
 
             transcript_path = _get_transcript_path(video_path)
 
-            # Check if transcript already exists (next to source video)
             if os.path.exists(transcript_path):
                 with open(transcript_path, "r", encoding="utf-8") as f:
                     transcript_data = json.load(f)
-                add_log("ℹ️ 已有转录文件，跳过转录步骤")
+                add_log(f"ℹ️ [{i+1}/{len(videos)}] 已有转录文件，跳过转录")
                 logger.info(f"Loaded existing transcript: {transcript_path}")
             else:
-                # Run transcription in thread pool to not block event loop
                 transcript_data = await asyncio.to_thread(
                     transcribe_video, video_path, whisper_model,
                     on_log=add_log
                 )
-                # Save transcript next to source video
                 with open(transcript_path, "w", encoding="utf-8") as f:
                     json.dump(transcript_data, f, ensure_ascii=False, indent=2)
-                add_log("✅ 转录文件已保存")
+                add_log(f"✅ [{i+1}/{len(videos)}] 转录完成，已保存")
                 logger.info(f"Transcript saved: {transcript_path}")
 
-            # Step 2: Summarize
-            task["current_step"] = f"正在生成总结 ({i+1}/{len(videos)})"
-            add_log(f"🤖 使用百炼云端 ({llm_model}) 生成总结...")
-            logger.info(f"[{i+1}/{len(videos)}] Summarizing: {video_name}")
-            summary = await summarize_transcript(
-                transcript_data["text"],
-                video_name,
-                duration=transcript_data.get("duration", 0),
-                model=llm_model,
+            # Step 2: Fire off summarization concurrently (don't await here)
+            t = asyncio.create_task(
+                _do_summarize(video_path, video_name, transcript_data, i)
             )
-
-            # Save summary to output directory
-            header = (
-                f"# {video_name}\n\n"
-                f"> 生成时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
-                f"> 视频路径: `{video_path}`\n"
-            )
-            if transcript_data.get("duration"):
-                d = transcript_data["duration"]
-                header += f"> 视频时长: {int(d//60)}分{int(d%60)}秒\n"
-            header += "\n---\n\n"
-
-            with open(summary_path, "w", encoding="utf-8") as f:
-                f.write(header + summary)
-
-            logger.info(f"Summary saved: {summary_path}")
-            add_log(f"✅ {video_name} 总结完成 → {summary_path}")
-
-            task["completed"] = i + 1
-            task["results"].append({
-                "video": video_name,
-                "status": "success",
-                "summary_path": summary_path,
-            })
+            pending_tasks.append(t)
 
         except Exception as e:
-            logger.error(f"Error processing {video_name}: {e}", exc_info=True)
-            task["completed"] = i + 1
-            add_log(f"❌ {video_name} 处理失败: {str(e)}")
-            task["errors"].append({
-                "video": video_name,
-                "error": str(e),
-            })
+            logger.error(f"Transcribe error {video_name}: {e}", exc_info=True)
+            add_log(f"❌ [{i+1}/{len(videos)}] {video_name} 转录失败: {str(e)}")
+            mark_completed()
+            task["errors"].append({"video": video_name, "error": str(e)})
             task["results"].append({
-                "video": video_name,
-                "status": "error",
-                "error": str(e),
+                "video": video_name, "status": "error", "error": str(e),
             })
+
+    # Wait for all pending summarization tasks to finish
+    if pending_tasks:
+        task["current_file"] = ""
+        task["current_step"] = f"等待 {len(pending_tasks)} 个总结任务完成..."
+        await asyncio.gather(*pending_tasks, return_exceptions=True)
 
     task["status"] = "completed"
     task["current_file"] = ""
     task["current_step"] = "全部完成"
-    add_log(f"🎉 全部处理完成: {task['completed']}/{task['total']} 个视频")
-    logger.info(f"Task {task_id} completed: {task['completed']}/{task['total']} videos processed")
+    add_log(f"🎉 全部处理完成: {completed_count}/{task['total']} 个视频")
+    logger.info(f"Task {task_id} completed: {completed_count}/{task['total']} videos processed")

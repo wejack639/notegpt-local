@@ -111,6 +111,18 @@
                                 <option value="qwen-max">qwen-max (最强)</option>
                             </select>
                         </div>
+                        <div>
+                            <label class="text-xs text-gray-400 mb-1 block">并发总结数</label>
+                            <select id="concurrency" class="w-full bg-slate-800/50 border border-slate-700 rounded-lg px-3 py-2 text-sm text-gray-200 focus:outline-none focus:border-primary-500">
+                                <option value="1">1 (串行)</option>
+                                <option value="2" selected>2 (推荐)</option>
+                                <option value="3">3</option>
+                                <option value="4">4</option>
+                                <option value="6">6</option>
+                                <option value="8">8 (最大)</option>
+                            </select>
+                            <p class="text-xs text-gray-500 mt-1">转录始终串行(GPU)，总结可并发(云端API)</p>
+                        </div>
                     </div>
                 </div>
 
@@ -400,6 +412,7 @@
                 whisper_model: document.getElementById('whisper-model').value,
                 llm_model: document.getElementById('llm-model').value,
                 output_dir: outputDir,
+                concurrency: parseInt(document.getElementById('concurrency').value),
             };
 
             try {
